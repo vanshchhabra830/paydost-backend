@@ -1,5 +1,4 @@
 package com.example.paydost.controller;
-
 import com.example.paydost.dto.AuthResponseDto;
 import com.example.paydost.dto.LoginRequestDto;
 import com.example.paydost.dto.RegisterRequestDto;
@@ -30,7 +29,6 @@ public class AuthController {
         AuthResponseDto response = userService.register(request);
         return new ResponseEntity<>(response, HttpStatus.CREATED);
     }
-
     @PostMapping("/login")
     public ResponseEntity<AuthResponseDto> login(@Valid @RequestBody LoginRequestDto request) {
         // Check rate limit BEFORE attempting authentication
@@ -48,8 +46,7 @@ public class AuthController {
             rateLimitingService.recordFailedAttempt(request.getEmail());
             throw new BadCredentialsException("Invalid email or password");
         }
-
-        // Login succeeded — reset the rate limit counter
+        
         rateLimitingService.resetAttempts(request.getEmail());
 
         String token = jwtUtil.generateToken(request.getEmail());

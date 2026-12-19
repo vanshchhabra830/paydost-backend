@@ -21,7 +21,12 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 @Service
@@ -73,18 +78,24 @@ public class TransactionService {
         // ── IDEMPOTENCY CHECK: REDIS FIRST (fast), then DB (source of truth) ──
         String cacheKey = TXN_CACHE_PREFIX + request.getReferenceId();
 
-        // Check Redis cache first — sub-millisecond lookup
-        Object cached = redisTemplate.opsForValue().get(cacheKey);
-        if (cached != null) {
-            log.info("Idempotency hit (Redis cache) for referenceId: {}", request.getReferenceId());
-            return mapFromCachedObject(cached);
+        // Check Redis cache first — sub-millisecond lookup (fallback to DB if Redis is unavailable)
+        try {
+            Object cached = redisTemplate.opsForValue().get(cacheKey);
+            if (cached != null) {
+                log.info("Idempotency hit (Redis cache) for referenceId: {}", request.getReferenceId());
+                return mapFromCachedObject(cached);
+            }
+        } catch (Exception e) {
+            log.warn("Redis unavailable during idempotency check, falling back to DB: {}", e.getMessage());
         }
 
         // Redis miss — check DB (source of truth)
         Optional<Transaction> existing = transactionRepository.findByReferenceId(request.getReferenceId());
         if (existing.isPresent()) {
             log.info("Idempotency hit (DB) for referenceId: {}", request.getReferenceId());
-            TransactionResponseDto dto = mapToDto(existing.get());
+            Transaction tx = existing.get();
+            Map<Long, String> emailMap = loadEmailsByIds(Set.of(tx.getSenderId(), tx.getReceiverId()));
+            TransactionResponseDto dto = mapToDto(tx, emailMap.get(tx.getSenderId()), emailMap.get(tx.getReceiverId()));
             // Backfill Redis cache for future lookups
             cacheTransaction(cacheKey, dto);
             return dto;
@@ -138,7 +149,7 @@ public class TransactionService {
 
         transactionRepository.save(transaction);
 
-        TransactionResponseDto dto = mapToDto(transaction);
+        TransactionResponseDto dto = mapToDto(transaction, sender.getEmail(), receiver.getEmail());
 
         // Cache in Redis for fast idempotency lookups (24h TTL)
         cacheTransaction(cacheKey, dto);
@@ -153,7 +164,15 @@ public class TransactionService {
         Page<Transaction> transactions = transactionRepository
                 .findBySenderIdOrReceiverIdOrderByTimestampDesc(userId, userId, pageable);
 
-        return transactions.map(this::mapToDto);
+        Set<Long> userIds = new HashSet<>();
+        transactions.forEach(tx -> {
+            userIds.add(tx.getSenderId());
+            userIds.add(tx.getReceiverId());
+        });
+        Map<Long, String> emailMap = loadEmailsByIds(userIds);
+
+        return transactions.map(tx ->
+                mapToDto(tx, emailMap.get(tx.getSenderId()), emailMap.get(tx.getReceiverId())));
     }
 
     // ── HELPERS ──
@@ -177,23 +196,42 @@ public class TransactionService {
         // Fallback: if it's a Map (from Redis JSON deserialization), map manually
         if (cached instanceof java.util.Map) {
             java.util.Map<String, Object> map = (java.util.Map<String, Object>) cached;
+            LocalDateTime parsedTimestamp = null;
+            if (map.get("timestamp") != null) {
+                parsedTimestamp = LocalDateTime.parse(map.get("timestamp").toString());
+            }
             return TransactionResponseDto.builder()
                     .id(map.get("id") != null ? Long.valueOf(map.get("id").toString()) : null)
                     .senderId(map.get("senderId") != null ? Long.valueOf(map.get("senderId").toString()) : null)
                     .receiverId(map.get("receiverId") != null ? Long.valueOf(map.get("receiverId").toString()) : null)
+                    .senderEmail(map.get("senderEmail") != null ? map.get("senderEmail").toString() : null)
+                    .receiverEmail(map.get("receiverEmail") != null ? map.get("receiverEmail").toString() : null)
                     .amount(map.get("amount") != null ? new BigDecimal(map.get("amount").toString()) : null)
                     .status(map.get("status") != null ? TransactionStatus.valueOf(map.get("status").toString()) : null)
                     .referenceId(map.get("referenceId") != null ? map.get("referenceId").toString() : null)
+                    .timestamp(parsedTimestamp)
                     .build();
         }
         throw new RuntimeException("Unexpected cached object type: " + cached.getClass());
     }
 
-    private TransactionResponseDto mapToDto(Transaction tx) {
+    private Map<Long, String> loadEmailsByIds(Set<Long> userIds) {
+        Map<Long, String> emailMap = new HashMap<>();
+        if (userIds.isEmpty()) {
+            return emailMap;
+        }
+        userRepository.findAllById(userIds)
+                .forEach(u -> emailMap.put(u.getId(), u.getEmail()));
+        return emailMap;
+    }
+
+    private TransactionResponseDto mapToDto(Transaction tx, String senderEmail, String receiverEmail) {
         return TransactionResponseDto.builder()
                 .id(tx.getId())
                 .senderId(tx.getSenderId())
                 .receiverId(tx.getReceiverId())
+                .senderEmail(senderEmail)
+                .receiverEmail(receiverEmail)
                 .amount(tx.getAmount())
                 .status(tx.getStatus())
                 .referenceId(tx.getReferenceId())

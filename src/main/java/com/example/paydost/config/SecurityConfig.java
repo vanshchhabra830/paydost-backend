@@ -54,7 +54,8 @@ public class SecurityConfig {
 
     /**
      * CORS configuration allowing a placeholder frontend origin.
-     * Change app.cors.allowed-origin in application.properties or set CORS_ORIGIN env var.
+     * Change app.cors.allowed-origin in application.properties or set CORS_ORIGIN
+     * env var.
      */
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
@@ -78,11 +79,9 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/api/auth/**").permitAll()
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
-                        .anyRequest().authenticated()
-                )
+                        .anyRequest().authenticated())
                 .sessionManagement(session -> session
-                        .sessionCreationPolicy(SessionCreationPolicy.STATELESS)
-                )
+                        .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authenticationProvider(authenticationProvider())
                 .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class);
 

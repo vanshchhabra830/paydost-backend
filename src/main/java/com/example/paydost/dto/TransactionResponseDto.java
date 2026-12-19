@@ -16,6 +16,8 @@ public class TransactionResponseDto {
     private Long id;
     private Long senderId;
     private Long receiverId;
+    private String senderEmail;
+    private String receiverEmail;
     private BigDecimal amount;
     private TransactionStatus status;
     private String referenceId;

@@ -1,105 +1,141 @@
-# PayDost - Digital Payment Backend
+# PayDost — Full-Stack Peer-to-Peer Digital Wallet
 
-PayDost is a robust, digital payment backend API built with Java 21 and Spring Boot. It supports user registration, JWT-based authentication, wallet management, and secure atomic money transfers between users.
+PayDost is a full-stack peer-to-peer digital wallet application built with **Java 21 & Spring Boot 3** on the backend and **React, Vite & Tailwind CSS** on the frontend. It demonstrates stateless JWT authentication, atomic `@Transactional` money transfers, Redis-backed rate limiting and idempotency caching, and containerized multi-service deployment.
 
-## 🚀 Tech Stack
+---
 
-- **Java 21**
-- **Spring Boot 3** (Web, Data JPA, Security, Validation)
-- **MySQL** (Relational Database for Users, Wallets, Transactions)
-- **Redis** (In-memory datastore for Rate Limiting and Idempotency Caching)
-- **JJWT** (JSON Web Tokens for stateless authentication)
-- **Docker & Docker Compose** (Containerized deployment)
-- **Springdoc OpenAPI (Swagger)** (API Documentation)
-- **JUnit 5 & Mockito** (Testing)
+## Tech Stack
 
-## 🏗️ Architecture Summary
+### Backend
+- **Java 21** & **Spring Boot 3.3.2** (Web, Data JPA, Security, Validation)
+- **MySQL 8.0** (Users, Wallets, Transactions)
+- **Redis 7** (Login rate limiting & transfer idempotency caching)
+- **JJWT 0.12.6** (Stateless HMAC-SHA JWT authentication)
+- **Springdoc OpenAPI (Swagger)** (Interactive API documentation)
+- **JUnit 5, Mockito & H2** (Unit & integration testing)
 
-The application follows a standard **Layered Architecture**:
-1. **Controllers**: Handle HTTP requests, input validation, and HTTP responses. (e.g., `TransactionController`)
-2. **Services**: Contain the core business logic, handle transactions, and orchestration. (e.g., `TransactionService`)
-3. **Repositories**: Interfaces extending `JpaRepository` for database interactions. (e.g., `WalletRepository`)
-4. **Models / Entities**: JPA Entities mapping to database tables. (e.g., `Transaction`)
-5. **DTOs**: Data Transfer Objects used for request/response payloads to decouple internal models from external APIs.
+### Frontend
+- **React 18** (JavaScript) & **Vite 6**
+- **Tailwind CSS 3** (Navy, White & Emerald Green fintech theme)
+- **React Router 6** (Protected & public routes)
+- **Axios** (Centralized HTTP client with JWT & session-expiry interceptors)
+- **Lucide React** & **Context API**
+
+### DevOps
+- **Docker & Docker Compose** (Multi-stage Maven + Nginx builds, MySQL, Redis)
+
+---
+
+## Core Features
+
+### Backend
+- **Stateless JWT Authentication:** User identity is always resolved from `SecurityContextHolder` (JWT subject), preventing client-side ID spoofing.
+- **BigDecimal Precision:** All wallet balances and transfer amounts use `BigDecimal(19, 2)` to avoid floating-point rounding errors.
+- **Atomic `@Transactional` Transfers:** Sender debit, receiver credit, and transaction logging commit or roll back together.
+- **Idempotency (Redis + MySQL):** Client-generated UUID `referenceId` values prevent duplicate debits on retries (Redis fast cache + MySQL `UNIQUE` constraint).
+- **Redis Login Rate Limiting:** Limits failed login attempts per email (`5` attempts per `60s` window → `429 Too Many Requests`).
+- **Centralized Error Handling:** `@ControllerAdvice` maps validation, auth, rate-limit, insufficient-balance, and not-found errors to consistent JSON payloads.
+
+### Frontend
+- **Authentication:** Registration, login, protected routes, expired-session detection, and logout.
+- **Dashboard:** User greeting, available wallet balance card, quick summary metrics, and recent transactions.
+- **Send Money:** Recipient & amount validation (up to 2 decimal places), confirmation step, client-generated `referenceId`, duplicate-submission lock, and safe handling of uncertain network errors without automatic retries.
+- **Transaction History:** Paginated incoming/outgoing history with direction filter tabs, counterparty email, amount, date, status badge, and copyable reference IDs.
+
+---
+
+## Project Architecture
 
 ```text
-Request -> Controller (DTO Validation) -> Service (Business Logic) -> Repository (DB Access) -> Response
+paydost/
+├── src/main/java/com/example/paydost/
+│   ├── config/          # SecurityConfig (CORS, JWT filter chain), RedisConfig
+│   ├── controller/      # AuthController, WalletController, TransactionController
+│   ├── dto/             # Request/Response DTOs with Jakarta Bean Validation
+│   ├── exception/       # GlobalExceptionHandler & domain exceptions
+│   ├── model/           # User, Wallet, Transaction, TransactionStatus
+│   ├── repository/      # JPA repositories
+│   ├── security/        # JwtUtil, JwtAuthFilter, CustomUserDetailsService
+│   └── service/         # UserService, WalletService, TransactionService, RateLimitingService
+├── frontend/
+│   ├── Dockerfile       # Multi-stage Node build -> Nginx static + /api reverse proxy
+│   ├── nginx.conf
+│   └── src/
+│       ├── api/         # apiClient, authService, walletService, transactionService
+│       ├── components/  # Reusable UI, layout, and transaction components
+│       ├── context/     # AuthContext (JWT session & wallet state)
+│       ├── pages/       # Login, Register, Dashboard, SendMoney, Transactions
+│       └── utils/       # INR currency, date, UUID, and transaction helpers
+├── docs/
+│   └── frontend-integration.md
+└── docker-compose.yml   # app (:8080), frontend (:3000), mysql (:3306), redis (:6379)
 ```
 
-## 🛠️ Key Design Decisions
+---
 
-- **JWT Stateless Authentication**: Uses JSON Web Tokens for stateless, scalable auth. User identity is derived securely from the `SecurityContext` on every protected request, preventing users from accessing or modifying other users' wallets by manipulating request parameters.
-- **BigDecimal for Money**: The `balance` and `amount` fields strictly use `BigDecimal` instead of `double`/`float` to ensure precision and avoid floating-point rounding errors critical in financial apps.
-- **@Transactional Atomic Transfers**: Money transfers perform multiple database writes (debit sender, credit receiver, save transaction log). Using `@Transactional` ensures ACID atomicity—if the credit fails, the debit rolls back, preventing money from "vanishing".
-- **Idempotency (DB + Redis)**: Transfer requests require a client-generated `referenceId` (UUID). To prevent double-processing on network retries:
-  - **Redis Cache (Fast Check)**: We first check Redis (sub-millisecond) to see if the transaction was already processed.
-  - **Database (Source of Truth)**: The `referenceId` has a `UNIQUE` constraint in the database.
-- **Redis Rate Limiting**: Login attempts are rate-limited using Redis to prevent brute-force attacks (e.g., max 5 attempts per 60 seconds). Redis's atomic `INCR` and built-in TTL mechanisms are perfect for this use case.
+## API Documentation (Swagger)
 
-## 🐳 Running via Docker Compose (Recommended)
+When the backend is running, explore and test all endpoints at:
 
-You can spin up the entire application stack (App, MySQL, Redis) with a single command.
+- **Swagger UI:** [http://localhost:8080/swagger-ui.html](http://localhost:8080/swagger-ui.html)
+- **OpenAPI Spec:** [http://localhost:8080/v3/api-docs](http://localhost:8080/v3/api-docs)
 
-1. Ensure Docker and Docker Compose are installed.
-2. Run from the project root:
+### Endpoint Summary
+| Method | Endpoint | Auth | Purpose |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/auth/register` | Public | Register user & create `0.00` wallet |
+| `POST` | `/api/auth/login` | Public | Authenticate & receive JWT |
+| `GET` | `/api/wallet/balance` | Bearer JWT | Get user info & wallet balance |
+| `POST` | `/api/wallet/add-money` | Bearer JWT | Add funds to wallet |
+| `POST` | `/api/transactions/transfer` | Bearer JWT | Atomic, idempotent P2P transfer |
+| `GET` | `/api/transactions/history` | Bearer JWT | Paginated transaction history |
+
+---
+
+## Running with Docker Compose (Recommended)
+
+1. Copy `.env.example` to `.env` and set your credentials (`JWT_SECRET` must be Base64-encoded, at least 256 bits):
+   ```bash
+   cp .env.example .env
+   ```
+2. Build and start the full stack (Frontend, Backend, MySQL, Redis):
    ```bash
    docker-compose up --build
    ```
-3. The app will be available at `http://localhost:8080`. MySQL is on `3306` and Redis is on `6379`.
+3. Access the application:
+   - **Frontend UI:** `http://localhost:3000` (Nginx proxies `/api/*` to the backend)
+   - **Backend API:** `http://localhost:8080`
+   - **Swagger UI:** `http://localhost:8080/swagger-ui.html`
 
-## 💻 Running Locally (Manual Setup)
+---
 
-1. Make sure you have **Java 21**, **MySQL**, and **Redis** installed and running.
-2. Update the credentials in `src/main/resources/application.properties` if your local MySQL username/password differ.
-3. Build the project:
+## Running Locally (Manual Setup)
+
+### Prerequisites
+- **Java 21**, **Node.js 20+**, **MySQL 8.0**, and **Redis 7** (optional in local dev; falls back to MySQL if unavailable).
+
+### 1. Backend
+1. Ensure MySQL is running and database `paydost_db` exists (or pass `createDatabaseIfNotExist=true` in `SPRING_DATASOURCE_URL`).
+2. Set environment variables from `.env` (`DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`, `CORS_ORIGIN=http://localhost:3000`).
+3. Run tests and start the server:
    ```bash
-   ./mvnw clean install
-   ```
-4. Run the application:
-   ```bash
-   ./mvnw spring-boot:run
+   ./mvnw test
+   ./mvnw spring-boot:run -Dspring-boot.run.main-class=com.example.paydost.PayDostApplication
    ```
 
-## 📖 API Documentation (Swagger)
-
-Once the application is running, you can explore and test all endpoints via the interactive Swagger UI:
-
-👉 **[http://localhost:8080/swagger-ui.html](http://localhost:8080/swagger-ui.html)**
-
-## ⚡ API Endpoints Quick Reference
-
-### Auth
-- `POST /api/auth/register` - Register a new user.
-- `POST /api/auth/login` - Authenticate and receive a JWT.
-
-### Wallet
-- `GET /api/wallet/balance` - View current balance (Auth required).
-- `POST /api/wallet/add-money` - Add funds to wallet (Auth required).
-
-### Transactions
-- `POST /api/transactions/transfer` - Transfer money to another user (Auth required). Requires `referenceId`.
-- `GET /api/transactions/history` - View paginated transaction history (Auth required).
-
-### Example cURL Commands
-
-**Register:**
+### 2. Frontend
 ```bash
-curl -X POST http://localhost:8080/api/auth/register \
-  -H "Content-Type: application/json" \
-  -d '{"fullName":"Alice","email":"alice@example.com","password":"password123"}'
+cd frontend
+npm install
+npm run dev
 ```
+Open `http://localhost:3000`.
 
-**Login:**
-```bash
-curl -X POST http://localhost:8080/api/auth/login \
-  -H "Content-Type: application/json" \
-  -d '{"email":"alice@example.com","password":"password123"}'
-```
+---
 
-**Transfer (Include Auth Token from Login):**
-```bash
-curl -X POST http://localhost:8080/api/transactions/transfer \
-  -H "Content-Type: application/json" \
-  -H "Authorization: Bearer <YOUR_TOKEN>" \
-  -d '{"receiverEmail":"bob@example.com","amount":50.00,"referenceId":"123e4567-e89b-12d3-a456-426614174000"}'
-```
+## Known Limitations
+
+- **Add Money UI:** `POST /api/wallet/add-money` is implemented in the backend and `walletService.js`, but no top-up UI modal is currently exposed in the frontend.
+- **No Password Reset / Email Verification:** Not implemented in the backend.
+- **Client-Side History Filter Tabs:** On the Transaction History page, the `All` / `Incoming` / `Outgoing` tabs filter the currently loaded page (`size=10`), as the backend history endpoint does not yet accept a direction query parameter.
+- **Duplicate Main Class in Repo:** Both `com.example.paydost.PayDostApplication` and `com.vansh.paydost.PaydostApplication` exist in `src/main/java`, so `spring-boot:run` requires `-Dspring-boot.run.main-class=com.example.paydost.PayDostApplication`.

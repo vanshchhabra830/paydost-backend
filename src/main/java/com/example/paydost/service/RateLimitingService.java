@@ -38,13 +38,19 @@ public class RateLimitingService {
      */
     public void checkRateLimit(String email) {
         String key = LOGIN_ATTEMPTS_PREFIX + email;
-        Object value = redisTemplate.opsForValue().get(key);
-        int attempts = value != null ? Integer.parseInt(value.toString()) : 0;
+        try {
+            Object value = redisTemplate.opsForValue().get(key);
+            int attempts = value != null ? Integer.parseInt(value.toString()) : 0;
 
-        if (attempts >= maxAttempts) {
-            Long ttl = redisTemplate.getExpire(key, TimeUnit.SECONDS);
-            throw new TooManyRequestsException(
-                    "Too many login attempts. Please try again in " + (ttl != null ? ttl : windowSeconds) + " seconds.");
+            if (attempts >= maxAttempts) {
+                Long ttl = redisTemplate.getExpire(key, TimeUnit.SECONDS);
+                throw new TooManyRequestsException(
+                        "Too many login attempts. Please try again in " + (ttl != null ? ttl : windowSeconds) + " seconds.");
+            }
+        } catch (TooManyRequestsException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            log.warn("Redis unavailable during rate-limit check for {}: {}", email, ex.getMessage());
         }
     }
 
@@ -53,14 +59,18 @@ public class RateLimitingService {
      */
     public void recordFailedAttempt(String email) {
         String key = LOGIN_ATTEMPTS_PREFIX + email;
-        Long count = redisTemplate.opsForValue().increment(key);
+        try {
+            Long count = redisTemplate.opsForValue().increment(key);
 
-        // Set TTL only on the first attempt (count == 1) to start the window
-        if (count != null && count == 1) {
-            redisTemplate.expire(key, windowSeconds, TimeUnit.SECONDS);
+            // Set TTL only on the first attempt (count == 1) to start the window
+            if (count != null && count == 1) {
+                redisTemplate.expire(key, windowSeconds, TimeUnit.SECONDS);
+            }
+
+            log.warn("Failed login attempt {} of {} for email: {}", count, maxAttempts, email);
+        } catch (Exception ex) {
+            log.warn("Redis unavailable while recording failed attempt for {}: {}", email, ex.getMessage());
         }
-
-        log.warn("Failed login attempt {} of {} for email: {}", count, maxAttempts, email);
     }
 
     /**
@@ -68,6 +78,10 @@ public class RateLimitingService {
      */
     public void resetAttempts(String email) {
         String key = LOGIN_ATTEMPTS_PREFIX + email;
-        redisTemplate.delete(key);
+        try {
+            redisTemplate.delete(key);
+        } catch (Exception ex) {
+            log.warn("Redis unavailable while resetting attempts for {}: {}", email, ex.getMessage());
+        }
     }
 }

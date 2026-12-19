@@ -52,8 +52,15 @@ public class WalletService {
      * Used by WalletController to resolve the authenticated user's ID.
      */
     public Long getUserIdByEmail(String email) {
-        User user = userRepository.findByEmail(email)
-                .orElseThrow(() -> new UsernameNotFoundException("User not found with email: " + email));
+        User user = getUserByEmail(email);
         return user.getId();
+    }
+
+    /**
+     * Helper: Find full User entity by email.
+     */
+    public User getUserByEmail(String email) {
+        return userRepository.findByEmail(email)
+                .orElseThrow(() -> new UsernameNotFoundException("User not found with email: " + email));
     }
 }

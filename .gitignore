@@ -33,7 +33,12 @@ build/
 
 ### Secrets ###
 .env
+frontend/.env
 application-secret.properties
+
+### Frontend ###
+node_modules/
+frontend/dist/
 
 ### OS Files ###
 .DS_Store

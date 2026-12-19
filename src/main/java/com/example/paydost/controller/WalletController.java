@@ -1,6 +1,7 @@
 package com.example.paydost.controller;
 
 import com.example.paydost.dto.AddMoneyRequestDto;
+import com.example.paydost.model.User;
 import com.example.paydost.service.WalletService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -44,10 +45,12 @@ public class WalletController {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         String email = authentication.getName();
 
-        Long userId = walletService.getUserIdByEmail(email);
-        BigDecimal balance = walletService.getBalance(userId);
+        User user = walletService.getUserByEmail(email);
+        BigDecimal balance = walletService.getBalance(user.getId());
 
         return ResponseEntity.ok(Map.of(
+                "userId", user.getId(),
+                "fullName", user.getFullName(),
                 "email", email,
                 "balance", balance
         ));
